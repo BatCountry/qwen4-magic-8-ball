@@ -196,7 +196,9 @@ best-effort parity, not a goal. Filesystem write via Emscripten FS optional late
    against Emscripten cwd "/" → preload target must be `@shaders`.
 5. Drop `SDL_WINDOW_VULKAN` from the window flags under `__EMSCRIPTEN__`
    (canvas-based port doesn't do Vulkan surfaces; flag may be rejected).
-6. Everything else (input, physics stepping, auto-script, camera math) compiles
+6. Loop top: `#ifdef __EMSCRIPTEN__ gfxWebYield(); #endif` — rAF pacing so the
+   browser event loop runs between frames (see "Frame pacing on web" above).
+7. Everything else (input, physics stepping, auto-script, camera math) compiles
    unchanged. `getenv("M8B_*")` debug hooks still work if env is passed at
    runtime (`Module.arguments`/shell query), harmless otherwise.
 
@@ -229,6 +231,17 @@ cmake --build build-web --parallel
 # serve: cd build-web/web && python3 -m http.server 8080  (index.html + *.wasm/.data)
 ```
 
+### Frame pacing on web (ASYNCIFY rAF yield)
+
+A synchronous `while(running)` loop inside `main()` starves the browser event
+loop: SDL port input handlers never fire and submitted frames never composite.
+Fix: `gfxWebYield()` — an `EM_ASYNC_JS` that awaits one `requestAnimationFrame`
+while the wasm stack stays suspended under ASYNCIFY — called at the **top of
+each loop iteration** in main.cpp. The C++ loop shape stays identical to
+native; events are queued by the time `SDL_PollEvent` runs, and each frame is
+composited between iterations. (Verified via Context7: `EM_ASYNC_JS` +
+`-sASYNCIFY=1` needs no `ASYNCIFY_IMPORTS`; emscripten Changelog 2.0.27.)
+
 ## Risks / open questions
 
 - **SDL3 port fidelity** (experimental in emsdk 4.0.4+): event types used are
@@ -243,7 +256,17 @@ cmake --build build-web --parallel
   via error scopes). Manual review against GLSL is the interim check.
 - **depth32float** attachment support is universal in WebGPU implementations;
   if a device lacks it, fall back to depth24plus (note only).
-- Capture-to-PNG parity is download-based (see above) — accepted deviation.
+- Capture-to-PNG parity is download-based via `canvas.toBlob` in the same task
+  as submit (accepted deviation). The canvas texture is NOT a reliable
+  `copyTextureToBuffer` source (usage flags aren't user-settable on all
+  platforms — RENDER_ATTACHMENT-only on macOS Chrome per WebXR-JP findings),
+  so no GPU readback path; `configure({usage: RENDER_ATTACHMENT|COPY_SRC})` is
+  requested as a hint and ignored where unsupported. If toBlob comes back
+  empty on a target browser, the fallback would be double-rendering capture
+  frames into an owned COPY_SRC texture — not implemented.
+- Bind-group entries use the nested `resource: {...}` form (current spec);
+  engines that only accept the legacy flat form would need a one-line change
+  in `m8b_gpuSetAtlas`. Surfaced at first smoke test if wrong.
 
 ## Status checklist
 

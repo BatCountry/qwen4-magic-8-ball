@@ -231,6 +231,9 @@ int main(int argc, char** argv) {
     const float invFreq = 1.0f / (float)SDL_GetPerformanceFrequency();
 
     while (running) {
+#ifdef __EMSCRIPTEN__
+        gfxWebYield(); // rAF pacing: lets input dispatch + frame compositing run
+#endif
         SDL_Event ev;
         while (SDL_PollEvent(&ev)) {
             switch (ev.type) {
