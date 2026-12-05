@@ -576,7 +576,7 @@ void VkContext::requestCapture(const std::string& path) {
 }
 
 bool VkContext::makePipeline(const char* vsPath, const char* fsPath, bool depthWrite,
-                             bool blend, VkCullModeFlags cull, VkPipeline* out) {
+                             bool blend, CullMode cull, GfxPipeline* out) {
     auto vs = readFile(vsPath);
     auto fs = readFile(fsPath);
     if (vs.empty() || fs.empty()) {
@@ -623,7 +623,9 @@ bool VkContext::makePipeline(const char* vsPath, const char* fsPath, bool depthW
 
     VkPipelineRasterizationStateCreateInfo rs{VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO};
     rs.polygonMode = VK_POLYGON_MODE_FILL;
-    rs.cullMode = cull;
+    rs.cullMode = (cull == CullMode::None)  ? VK_CULL_MODE_NONE
+                : (cull == CullMode::Front) ? VK_CULL_MODE_FRONT_BIT
+                                            : VK_CULL_MODE_BACK_BIT;
     rs.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE;
     rs.lineWidth = 1.0f;
 
@@ -756,7 +758,7 @@ bool VkContext::uploadMesh(const MeshCPU& m, MeshGPU& out) {
 }
 
 bool VkContext::uploadAtlas(int w, int h, int mips, const std::vector<unsigned char>& rgba,
-                            VkImage* img, VkImageView* view) {
+                            GfxImage* img, GfxImageView* view) {
     VkImage image; VkDeviceMemory mem;
     if (!createImageOn(phys, dev, VK_FORMAT_R8G8B8A8_UNORM, {(uint32_t)w, (uint32_t)h}, mips,
                        VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
@@ -816,7 +818,7 @@ bool VkContext::uploadAtlas(int w, int h, int mips, const std::vector<unsigned c
     return true;
 }
 
-void VkContext::setAtlas(VkImageView view) {
+void VkContext::setAtlas(GfxImageView view) {
     for (auto set : descSets) {
         VkDescriptorImageInfo ii{};
         ii.imageView = view;

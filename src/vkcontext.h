@@ -1,4 +1,5 @@
 #pragma once
+#include "types.h" // Vec3, PushConstants, FrameData, MeshCPU, CullMode, Gfx* aliases
 #include <vulkan/vulkan.h>
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_vulkan.h>
@@ -7,36 +8,6 @@
 #include <cstdint>
 #include <utility>
 #include <array>
-
-struct Vec3 { float x, y, z; };
-
-// Push constants (96 bytes, vertex stage): model matrix + material params.
-struct PushConstants {
-    float model[16]; // column-major mat4
-    float tint[4];   // base color rgb, alpha base
-    float params[4]; // per-material: x=mode/spec, y=shininess/fogLen, z=bump, w=unused
-};
-
-// Per-frame uniform block (128 bytes, std140).
-struct FrameData {
-    float viewProj[16];
-    float camPos[4];   // xyz
-    float lightDir[4]; // xyz = direction TO the light
-    float p0[4];       // time, shakeWave, windowY, pad
-    float p1[4];       // fluidY, 0,0,0
-};
-
-// Interleaved vertex: pos(3) nrm(3) uv(2) = 32 bytes.
-struct MeshCPU {
-    std::vector<float> verts;
-    std::vector<uint32_t> idx;
-    void vert(const Vec3& p, const Vec3& n, const std::array<float, 2>& u) {
-        verts.insert(verts.end(), {p.x, p.y, p.z, n.x, n.y, n.z, u[0], u[1]});
-    }
-    void tri(uint32_t a, uint32_t b, uint32_t c) {
-        idx.insert(idx.end(), {a, b, c});
-    }
-};
 
 struct MeshGPU {
     VkBuffer vb = VK_NULL_HANDLE, ib = VK_NULL_HANDLE;
@@ -65,11 +36,11 @@ public:
     VkPipelineLayout layout() const { return layout_; }
     VkSampler sampler() const { return sampler_; }
     bool makePipeline(const char* vsPath, const char* fsPath, bool depthWrite,
-                      bool blend, VkCullModeFlags cull, VkPipeline* out);
+                      bool blend, CullMode cull, GfxPipeline* out);
     bool uploadMesh(const MeshCPU& m, MeshGPU& out);
     bool uploadAtlas(int w, int h, int mips, const std::vector<unsigned char>& rgba,
-                     VkImage* img, VkImageView* view);
-    void setAtlas(VkImageView view); // binds the atlas sampler into all descriptor sets
+                     GfxImage* img, GfxImageView* view);
+    void setAtlas(GfxImageView view); // binds the atlas sampler into all descriptor sets
     void setDirty(bool d) { dirty_ = d; }
 
 private:

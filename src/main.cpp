@@ -1,4 +1,9 @@
+#ifdef __EMSCRIPTEN__
+#include "webcontext.h" // WebGPU backend; presents the same surface as VkContext
+using VkContext = GfxContext;
+#else
 #include "vkcontext.h"
+#endif
 #include "geom.h"
 #include "physics.h"
 #include "scene.h"
@@ -100,7 +105,12 @@ std::string exeDir() {
 
 int main(int argc, char** argv) {
     std::string shotPath, autoDir;
+#ifdef __EMSCRIPTEN__
+    // Preloaded into MEMFS by the web build (see docs/wasm-port.md).
+    std::string fontPath = "assets/DejaVuSans-Bold.ttf";
+#else
     std::string fontPath = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf";
+#endif
     bool headless = false;
     float camYaw = 0.0f, camPitch = 0.62f, camDist = 3.6f;
     for (int i = 1; i < argc; i++) {
@@ -116,8 +126,13 @@ int main(int argc, char** argv) {
     if (!autoDir.empty()) mkdir(autoDir.c_str(), 0755);
 
     SDL_Init(SDL_INIT_VIDEO);
-    SDL_Window* win = SDL_CreateWindow("Magic 8 Ball", 1280, 800,
-                                       SDL_WINDOW_VULKAN | (headless ? SDL_WINDOW_HIDDEN : 0));
+#ifdef __EMSCRIPTEN__
+    // Canvas-based SDL port: there is no Vulkan surface to request.
+    const Uint32 winFlags = headless ? SDL_WINDOW_HIDDEN : 0;
+#else
+    const Uint32 winFlags = SDL_WINDOW_VULKAN | (headless ? SDL_WINDOW_HIDDEN : 0);
+#endif
+    SDL_Window* win = SDL_CreateWindow("Magic 8 Ball", 1280, 800, winFlags);
     if (!win) {
         fprintf(stderr, "SDL window: %s\n", SDL_GetError());
         return 1;
@@ -127,19 +142,25 @@ int main(int argc, char** argv) {
     if (!ctx.init(win, "Magic 8 Ball")) return 1;
 
     std::string sd = exeDir() + "/shaders/";
-    VkPipeline plOpaque, plDie, plFluid, plGlass, plDecal, plInner;
-    VkCullModeFlags oc = getenv("M8B_NOCULL") ? VK_CULL_MODE_NONE : VK_CULL_MODE_BACK_BIT;
-    if (!ctx.makePipeline((sd + "common.vert.spv").c_str(), (sd + "opaque.frag.spv").c_str(),
+#ifdef __EMSCRIPTEN__
+    static constexpr const char* kShaderExt = ".wgsl";
+#else
+    static constexpr const char* kShaderExt = ".spv";
+#endif
+    auto S = [&](const char* base) { return sd + base + kShaderExt; };
+    GfxPipeline plOpaque, plDie, plFluid, plGlass, plDecal, plInner;
+    CullMode oc = getenv("M8B_NOCULL") ? CullMode::None : CullMode::Back;
+    if (!ctx.makePipeline(S("common.vert").c_str(), S("opaque.frag").c_str(),
                           true, false, oc, &plOpaque) ||
-        !ctx.makePipeline((sd + "common.vert.spv").c_str(), (sd + "inner.frag.spv").c_str(),
-                          true, false, VK_CULL_MODE_FRONT_BIT, &plInner) ||
-        !ctx.makePipeline((sd + "common.vert.spv").c_str(), (sd + "die.frag.spv").c_str(),
-                          true, false, VK_CULL_MODE_BACK_BIT, &plDie) ||
-        !ctx.makePipeline((sd + "common.vert.spv").c_str(), (sd + "fluid.frag.spv").c_str(),
-                          false, true, VK_CULL_MODE_NONE, &plFluid) ||
-        !ctx.makePipeline((sd + "common.vert.spv").c_str(), (sd + "glass.frag.spv").c_str(),
-                          false, true, VK_CULL_MODE_NONE, &plGlass) ||
-        !ctx.makePipeline((sd + "common.vert.spv").c_str(), (sd + "decal.frag.spv").c_str(),
+        !ctx.makePipeline(S("common.vert").c_str(), S("inner.frag").c_str(),
+                          true, false, CullMode::Front, &plInner) ||
+        !ctx.makePipeline(S("common.vert").c_str(), S("die.frag").c_str(),
+                          true, false, CullMode::Back, &plDie) ||
+        !ctx.makePipeline(S("common.vert").c_str(), S("fluid.frag").c_str(),
+                          false, true, CullMode::None, &plFluid) ||
+        !ctx.makePipeline(S("common.vert").c_str(), S("glass.frag").c_str(),
+                          false, true, CullMode::None, &plGlass) ||
+        !ctx.makePipeline(S("common.vert").c_str(), S("decal.frag").c_str(),
                           false, true, oc, &plDecal))
         return 1;
 
@@ -160,7 +181,7 @@ int main(int argc, char** argv) {
            mFluidV.vCount, mFluidV.iCount,
            mGlass.vCount, mGlass.iCount, mDie.vCount, mDie.iCount);
     fflush(stdout);
-    VkImage atlasImg; VkImageView atlasView;
+    GfxImage atlasImg; GfxImageView atlasView;
     if (!ctx.uploadAtlas(die.aw, die.ah, die.amips, die.atlas, &atlasImg, &atlasView)) return 1;
     ctx.setAtlas(atlasView);
 

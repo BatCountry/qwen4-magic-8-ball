@@ -1,7 +1,7 @@
 #pragma once
 #include <vector>
 #include <string>
-#include "vkcontext.h"
+#include "types.h" // Vec3, MeshCPU — backend-neutral; no Vulkan dependency here
 #include "scene.h"
 
 struct Icosahedron {
