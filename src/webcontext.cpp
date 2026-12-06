@@ -25,14 +25,23 @@
 // Async: requestAdapter/requestDevice are promises; EM_ASYNC_JS suspends the
 // wasm stack across them (needs -sASYNCIFY=1; no ASYNCIFY_IMPORTS required).
 EM_ASYNC_JS(double, m8b_gpuInit, (), {
+    // Each failure path stashes an honest reason for the in-page banner
+    // (m8b_showFatal below). A null adapter is an ENVIRONMENT refusal —
+    // acceleration off, blocklisted/outdated driver, policy, OS gap — and is
+    // NOT proof the machine lacks graphics hardware; the UI must not claim so.
     if (typeof navigator === 'undefined' || !navigator.gpu) {
+        globalThis.__m8bGfxFailReason = 'navigator.gpu is undefined: this browser build does not expose WebGPU at all (too old, or unsupported on this OS).';
         console.error('[m8b-web] WebGPU not available in this browser');
         return 0;
     }
     let adapter = null;
     try { adapter = await navigator.gpu.requestAdapter(); }
-    catch (e) { console.error('[m8b-web] requestAdapter threw:', e); return 0; }
-    if (!adapter) { console.error('[m8b-web] no WebGPU adapter'); return 0; }
+    catch (e) { globalThis.__m8bGfxFailReason = 'requestAdapter() threw: ' + ((e && e.message) || e); console.error('[m8b-web] requestAdapter threw:', e); return 0; }
+    if (!adapter) {
+        globalThis.__m8bGfxFailReason = 'requestAdapter() returned null: the browser refused to hand over an adapter (hardware acceleration disabled, outdated or blocklisted GPU driver, enterprise policy, or no WebGPU support for this OS). This is not proof that the machine lacks capable graphics hardware.';
+        console.error('[m8b-web] requestAdapter() returned null (reason stashed in __m8bGfxFailReason)');
+        return 0;
+    }
     let device = null;
     try { device = await adapter.requestDevice(); }
     catch (e) { console.error('[m8b-web] requestDevice threw:', e); return 0; }
@@ -330,10 +339,43 @@ std::vector<char> GfxContext::readFile(const std::string& path) {
     return std::vector<char>((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
 }
 
+// In-page fatal banner: a visitor who never opens DevTools must still get an
+// honest explanation when WebGPU refuses to start. Wording deliberately avoids
+// claiming the device lacks graphics hardware — see the failure paths in
+// m8b_gpuInit for why. Technical reason comes from __m8bGfxFailReason via
+// textContent (never innerHTML: it can contain user-agent-derived text).
+EM_JS(void, m8b_showFatal, (), {
+    if (document.getElementById('m8b-gfx-fatal')) return; // idempotent
+    const reason = globalThis.__m8bGfxFailReason || 'See the browser console for details.';
+    const d = document.createElement('div');
+    d.id = 'm8b-gfx-fatal';
+    d.style.cssText = 'position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);' +
+        'max-width:32em;margin:1em;padding:1.1em 1.3em;background:#141927;color:#e8e6e0;' +
+        'border:1px solid #3a4152;border-radius:10px;font:14px/1.55 system-ui,sans-serif;' +
+        'box-shadow:0 10px 34px rgba(0,0,0,.55);z-index:9999';
+    d.innerHTML =
+        '<div style="font-weight:600;font-size:16px;margin-bottom:.45em">Magic 8 Ball could not start</div>' +
+        '<p style="margin:.3em 0 .5em">The browser did not provide a WebGPU adapter for this page. ' +
+        'That does <b>not</b> necessarily mean your device lacks graphics hardware. Common causes:</p>' +
+        '<ul style="margin:.2em 0 .6em;padding-left:1.3em">' +
+        '<li>hardware acceleration is disabled in the browser settings</li>' +
+        '<li>an outdated or blocklisted GPU driver</li>' +
+        '<li>a browser/OS combination without WebGPU support (yet)</li>' +
+        '<li>an enterprise policy blocking WebGPU</li></ul>' +
+        '<p style="margin:.3em 0 .5em">Try: update the browser and check that hardware acceleration ' +
+        'is on (in Chrome or Edge, open <code>chrome://gpu</code>), or load this page in a different, ' +
+        'up-to-date browser.</p>' +
+        '<div style="margin-top:.6em;padding-top:.5em;border-top:1px solid #2a3040;' +
+        'font:11px/1.45 ui-monospace,monospace;color:#9aa3b5"></div>';
+    d.lastElementChild.textContent = reason;
+    document.body.appendChild(d);
+});
+
 bool GfxContext::init(SDL_Window* window, const char* /*title*/) {
     win = window;
     if (m8b_gpuInit() != 1.0) {
         fprintf(stderr, "[m8b-web] gpu init failed\n");
+        m8b_showFatal(); // in-page explanation; console keeps the technical detail
         return false;
     }
     ok_ = true;

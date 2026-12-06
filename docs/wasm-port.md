@@ -305,10 +305,12 @@ composited between iterations. (Verified via Context7: `EM_ASYNC_JS` +
       (this caught the gpuweb#5313 bind-split and the WGSL mat3x3 gap),
       7 meshes + atlas uploaded, bind group live, ~3.3k draws submitted over
       7 s with zero validation errors/exceptions, app loop running
-- [ ] on-screen pixels in a real browser: NOT verifiable in this container —
-      headless Chrome 157 tears down the WebGPU instance after submit (a
-      minimal correct red-clear page also shows nothing: mapAsync fails with
-      "external Instance reference no longer exists", screencast/screenshot
-      show an empty canvas under every flag combo tried). User browser is
-      the remaining gate for orientation/aspect/capture.
+- [x] on-screen pixels in a real browser (user's Chrome, 2026-12-05): the
+      Magic 8 Ball renders after the per-slot bind-group fix. Not verifiable
+      in this container — headless Chrome 157 tears down the WebGPU instance
+      after submit (a minimal correct red-clear page also shows nothing:
+      mapAsync fails with "external Instance reference no longer exists",
+      screencast/screenshot show an empty canvas under every flag combo
+      tried), so a real browser was the only possible witness for
+      orientation/aspect/capture.
 - [x] README web-build section
