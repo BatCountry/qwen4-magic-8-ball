@@ -7,6 +7,45 @@ if(NOT CMAKE_BUILD_TYPE)
     set(CMAKE_BUILD_TYPE Release)
 endif()
 
+if(CMAKE_SYSTEM_NAME STREQUAL "Emscripten")
+    # ------------------------------------------------------------------------
+    # Web target (emcmake). Requires emsdk >= 4.0.9 for the SDL3 port; see
+    # docs/wasm-port.md. Vulkan/pkg-config/SDL3 discovery below does not apply:
+    # SDL3 comes from the emscripten-ports sysroot (-sUSE_SDL=3) and rendering
+    # goes through src/webcontext.cpp (WebGPU).
+    #   emcmake cmake -B build-web -G Ninja && cmake --build build-web
+    # Output: m8b.{html,js,wasm,data}. Serve over http — the .data preload is
+    # fetched at startup and file:// blocks it, e.g.:
+    #   python3 -m http.server -d build-web
+    # ------------------------------------------------------------------------
+    set(CMAKE_EXECUTABLE_SUFFIX ".html") # emcc then emits m8b.html + siblings
+                                         # (idiom from emscripten's own cmake
+                                         # test/cmake/target_html)
+
+    add_executable(m8b
+        src/main.cpp
+        src/webcontext.cpp
+        src/geom.cpp
+        src/physics.cpp)
+    target_include_directories(m8b PRIVATE src third_party)
+    target_compile_options(m8b PRIVATE -Wall -Wextra -Wno-missing-field-initializers
+                           "-sUSE_SDL=3" "-sASYNCIFY=1")
+    target_link_options(m8b PRIVATE
+        "-sUSE_SDL=3"           # SDL3 port (applies at compile and link)
+        "-sASYNCIFY=1"          # EM_ASYNC_JS: async gpuInit + rAF pacing
+        "-sSTACK_SIZE=1048576"  # headroom for asyncify unwind/rewind
+        "--shell-file=${CMAKE_SOURCE_DIR}/web/shell.html")
+
+    # Preload WGSL shaders + font into MEMFS with explicit file@dest mappings:
+    # main.cpp opens "./shaders/<name>.wgsl" and "assets/DejaVuSans-Bold.ttf"
+    # relative to the VFS cwd ("/"). exeDir() returns "." on wasm.
+    foreach(f common.vert opaque.frag die.frag fluid.frag glass.frag decal.frag inner.frag)
+        target_link_options(m8b PRIVATE "--preload-file"
+            "${CMAKE_SOURCE_DIR}/shaders/wgsl/${f}.wgsl@/shaders/${f}.wgsl")
+    endforeach()
+    target_link_options(m8b PRIVATE "--preload-file"
+        "${CMAKE_SOURCE_DIR}/web/assets/DejaVuSans-Bold.ttf@/assets/DejaVuSans-Bold.ttf")
+else()
 find_package(Vulkan REQUIRED)
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(SDL3 REQUIRED IMPORTED_TARGET sdl3)
@@ -36,3 +75,4 @@ add_dependencies(m8b shaders)
 target_include_directories(m8b PRIVATE src third_party ${SDL3_INCLUDE_DIRS})
 target_link_libraries(m8b PRIVATE Vulkan::Vulkan PkgConfig::SDL3)
 target_compile_options(m8b PRIVATE -Wall -Wextra -Wno-missing-field-initializers)
+endif() # CMAKE_SYSTEM_NAME STREQUAL "Emscripten"
