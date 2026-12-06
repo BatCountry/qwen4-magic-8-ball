@@ -35,13 +35,25 @@ EM_ASYNC_JS(double, m8b_gpuInit, (), {
         return 0;
     }
     let adapter = null;
-    try { adapter = await navigator.gpu.requestAdapter(); }
-    catch (e) { globalThis.__m8bGfxFailReason = 'requestAdapter() threw: ' + ((e && e.message) || e); console.error('[m8b-web] requestAdapter threw:', e); return 0; }
+    // One retry after a brief pause: an empty adapter list can be a transient
+    // GPU-process state (crash/restart race at page load) on machines whose
+    // chrome://gpu probes WebGPU as hardware-accelerated moments later. This
+    // is resilience, NOT a fallback renderer — the request stays option-free;
+    // forceFallbackAdapter (SwiftShader/software) is deliberately never used.
+    for (let attempt = 1; attempt <= 2 && !adapter; attempt++) {
+        try { adapter = await navigator.gpu.requestAdapter(); }
+        catch (e) { globalThis.__m8bGfxFailReason = 'requestAdapter() threw: ' + ((e && e.message) || e); console.error('[m8b-web] requestAdapter threw:', e); return 0; }
+        if (!adapter && attempt === 1) await new Promise((r) => setTimeout(r, 750));
+    }
     if (!adapter) {
-        globalThis.__m8bGfxFailReason = 'requestAdapter() returned null: the browser refused to hand over an adapter (hardware acceleration disabled, outdated or blocklisted GPU driver, enterprise policy, or no WebGPU support for this OS). This is not proof that the machine lacks capable graphics hardware.';
-        console.error('[m8b-web] requestAdapter() returned null (reason stashed in __m8bGfxFailReason)');
+        globalThis.__m8bGfxFailReason = 'requestAdapter() returned null twice: the browser refused to hand over an adapter (hardware acceleration disabled, outdated or blocklisted GPU driver, enterprise policy, a remote-desktop/VM session, or no WebGPU support for this OS). This is not proof that the machine lacks capable graphics hardware.';
+        console.error('[m8b-web] requestAdapter() returned null twice (reason stashed in __m8bGfxFailReason)');
         return 0;
     }
+    const ainfo = adapter.info || {};
+    console.log('[m8b-web] adapter: vendor=' + (ainfo.vendor || '?') +
+                ' arch=' + (ainfo.architecture || '?') +
+                (ainfo.description ? ' desc=' + ainfo.description : ''));
     let device = null;
     try { device = await adapter.requestDevice(); }
     catch (e) { console.error('[m8b-web] requestDevice threw:', e); return 0; }
