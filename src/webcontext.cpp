@@ -54,7 +54,8 @@ EM_ASYNC_JS(double, m8b_gpuInit, (), {
     const VERT = GPUShaderStage.VERTEX, FRAG = GPUShaderStage.FRAGMENT;
     // Explicit bind layout shared by ALL pipelines (docs/wasm-port.md table):
     //  0: Frame UBO (128 B)   vertex|fragment
-    //  1: push-constant ring  vertex, dynamic offsets (256 B slots, 96 B used)
+    //  1: push-constant ring  vertex (256 B slots; one pre-built bind group
+    //     per slot, no dynamic offsets — see m8b_gpuSetAtlas for why)
     //  2: atlas texture       fragment
     //  3: atlas sampler       fragment
     // NOTE: texture and sampler CANNOT share one entry anymore — gpuweb#5313
@@ -62,7 +63,7 @@ EM_ASYNC_JS(double, m8b_gpuInit, (), {
     // one-of; Chrome rejects combined texture+sampler entries.
     const bindLayout = device.createBindGroupLayout({ entries: [
         { binding: 0, visibility: VERT | FRAG, buffer: { type: 'uniform' } },
-        { binding: 1, visibility: VERT, buffer: { type: 'uniform', hasDynamicOffset: true, minBindingSize: 96 } },
+        { binding: 1, visibility: VERT, buffer: { type: 'uniform', minBindingSize: 96 } },
         { binding: 2, visibility: FRAG,
           texture: { sampleType: 'float', viewDimension: '2d', multisampled: false } },
         { binding: 3, visibility: FRAG, sampler: { type: 'filtering' } },
@@ -76,7 +77,7 @@ EM_ASYNC_JS(double, m8b_gpuInit, (), {
         ringCursor: 0, ringSlots: 64, pushSize: 96,
         sampler: device.createSampler({ magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear',
                                         addressModeU: 'clamp-to-edge', addressModeV: 'clamp-to-edge' }),
-        bindGroup: null,
+        bindGroups: [], // one per push-ring slot, built in m8b_gpuSetAtlas
         pipelines: [], meshes: [], textures: [],
         depthTex: null, depthView: null, width: 0, height: 0,
         encoder: null, pass: null, curTex: null,
@@ -219,25 +220,33 @@ EM_JS(double, m8b_gpuUploadAtlas, (double w, double h, double mips, double rgbaP
     return s.textures.length;
 });
 
-// Builds the single bind group (needs the atlas texture, which only exists
-// after uploadAtlas — mirrors the Vulkan path binding the sampler in
-// setAtlas). Bind-group entries use the nested `resource` form (current spec).
+// Builds one bind group PER push-ring slot (needs the atlas texture, which
+// only exists after uploadAtlas — mirrors the Vulkan path binding the sampler
+// in setAtlas). Each group declares its slot's exact 96 B subrange of the
+// ring: NO dynamic offsets. Dawn validates a dynamic offset against the
+// bound range's headroom (bufferSize - boundSize), and a full-buffer binding
+// leaves zero — real-browser runs failed draws with "Dynamic binding offset
+// ... would overrun". Pre-built subranges are unambiguous; 64 tiny bind
+// groups is nothing. Resources are passed as objects directly (GPUTextureView
+// / GPUSampler); there is no nested {textureView, sampler} dictionary form.
 EM_JS(void, m8b_gpuSetAtlas, (double texId), {
     const s = globalThis.__m8bGpu;
     if (!s) return;
     const tex = s.textures[texId - 1];
     if (!tex) { console.error('[m8b-web] setAtlas: bad texture id', texId); return; }
-    s.bindGroup = s.device.createBindGroup({
-        layout: s.bindLayout,
-        entries: [
-            { binding: 0, resource: { buffer: s.frameUBO } },
-            { binding: 1, resource: { buffer: s.pushRing } },
-            // Resources are passed directly (GPUTextureView / GPUSampler);
-            // there is no nested {textureView, sampler} dictionary form.
-            { binding: 2, resource: tex.createView() },
-            { binding: 3, resource: s.sampler },
-        ],
-    });
+    const view = tex.createView();
+    s.bindGroups = [];
+    for (let i = 0; i < s.ringSlots; i++) {
+        s.bindGroups.push(s.device.createBindGroup({
+            layout: s.bindLayout,
+            entries: [
+                { binding: 0, resource: { buffer: s.frameUBO } },
+                { binding: 1, resource: { buffer: s.pushRing, offset: i * 256, size: s.pushSize } },
+                { binding: 2, resource: view },
+                { binding: 3, resource: s.sampler },
+            ],
+        }));
+    }
 });
 
 // One draw: write 96 B of push constants into the next 256-B ring slot, then
@@ -245,7 +254,7 @@ EM_JS(void, m8b_gpuSetAtlas, (double texId), {
 // wrap is only unsafe if >64 draws happen between submits (never here).
 EM_JS(void, m8b_gpuDraw, (double meshId, double pipeId, double pcPtr, double indexCount), {
     const s = globalThis.__m8bGpu;
-    if (!s || !s.pass || !s.bindGroup) return;
+    if (!s || !s.pass || !s.bindGroups.length) return;
     const mesh = s.meshes[meshId - 1];
     const pl = s.pipelines[pipeId - 1];
     if (!mesh || !pl) { console.error('[m8b-web] draw: bad handles', meshId, pipeId); return; }
@@ -253,7 +262,7 @@ EM_JS(void, m8b_gpuDraw, (double meshId, double pipeId, double pcPtr, double ind
     s.ringCursor++;
     s.device.queue.writeBuffer(s.pushRing, slot * 256, HEAPU8.subarray(pcPtr, pcPtr + s.pushSize));
     s.pass.setPipeline(pl);
-    s.pass.setBindGroup(0, s.bindGroup, [slot * 256]);
+    s.pass.setBindGroup(0, s.bindGroups[slot]);
     s.pass.setVertexBuffer(0, mesh.vb);
     s.pass.setIndexBuffer(mesh.ib, 'uint32', 0);
     s.pass.drawIndexed(indexCount | 0, 1, 0, 0, 0);
@@ -392,7 +401,7 @@ bool GfxContext::uploadMesh(const MeshCPU& m, MeshGPU& out) {
     out.iSize = iSz;
     out.vCount = (uint32_t)(m.verts.size() / 8);
     out.iCount = (uint32_t)m.idx.size();
-    fprintf(stderr, "[upload-web] mesh id=%u vCount=%u iCount=%u\n",
+    printf("[upload-web] mesh id=%u vCount=%u iCount=%u\n",
             (unsigned)out.vb, out.vCount, out.iCount);
     return true;
 }

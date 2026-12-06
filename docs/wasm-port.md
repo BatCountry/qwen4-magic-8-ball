@@ -94,7 +94,7 @@ resources than the group carries):
 | binding | type                          | visibility        | content                                   |
 |---------|-------------------------------|-------------------|-------------------------------------------|
 | 0       | uniform buffer (128 B static) | VERTEX \| FRAGMENT| `FrameData`                               |
-| 1       | uniform buffer, **dynamic**   | VERTEX            | push-constant ring, 96 B per slot         |
+| 1       | uniform buffer (ring)        | VERTEX            | push-constant ring, 96 B per slot; one pre-built bind group per 256 B slot (no dynamic offsets) |
 | 2       | texture_2d\<f32\>               | FRAGMENT          | die-inscription atlas (linear/clamp)      |
 | 3       | sampler                        | FRAGMENT          | filtering sampler for binding 2           |
 
@@ -265,6 +265,18 @@ composited between iterations. (Verified via Context7: `EM_ASYNC_JS` +
   requested as a hint and ignored where unsupported. If toBlob comes back
   empty on a target browser, the fallback would be double-rendering capture
   frames into an owned COPY_SRC texture — not implemented.
+- RESOLVED at first real-browser run (user's Chrome, 2026-12-05): dynamic
+  offsets on the push ring failed with "Dynamic binding offset index 0 with
+  offset 256 would overrun the buffer bound to BindGroup … the binding binds
+  bytes 0..16384, meaning the maximum the binding can be offset is 0 bytes".
+  Dawn bounds a dynamic offset by the bound range's headroom
+  (bufferSize − boundSize), and a full-buffer bind-group entry leaves zero.
+  Fix: drop `hasDynamicOffset` entirely — `m8b_gpuSetAtlas` pre-builds 64
+  bind groups, one per ring slot, each declaring its exact 96 B subrange.
+  NOTE: headless Chrome in this container never surfaced these errors (its
+  WebGPU instance dies at submit before recording-time validation reaches the
+  error listener), so real-browser runs are the only witness for draw-path
+  validation; treat "headless smoke clean" as necessary-not-sufficient.
 - RESOLVED at first smoke test (Chrome 157, emscripten 7.0.1): the combined
   texture+sampler layout entry is rejected — gpuweb#5313 (merged Oct 2025)
   made GPUBindGroupLayoutEntry members exactly one-of, so the atlas now uses
