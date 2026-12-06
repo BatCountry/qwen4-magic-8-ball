@@ -95,7 +95,8 @@ resources than the group carries):
 |---------|-------------------------------|-------------------|-------------------------------------------|
 | 0       | uniform buffer (128 B static) | VERTEX \| FRAGMENT| `FrameData`                               |
 | 1       | uniform buffer, **dynamic**   | VERTEX            | push-constant ring, 96 B per slot         |
-| 2       | texture_2d\<f32\> + sampler   | FRAGMENT          | die-inscription atlas (linear/clamp)      |
+| 2       | texture_2d\<f32\>               | FRAGMENT          | die-inscription atlas (linear/clamp)      |
+| 3       | sampler                        | FRAGMENT          | filtering sampler for binding 2           |
 
 WGSL mirrors the C++ byte layouts exactly (both are uniform-buffer compatible):
 
@@ -121,7 +122,7 @@ requires dynamic offsets to be multiples of 256). Per draw: `queue.writeBuffer`
 | `die.frag`            | `die.frag.wgsl`          | 0                  | uses frame.p0.z                      |
 | `fluid.frag`          | `fluid.frag.wgsl`        | 0                  |                                      |
 | `glass.frag`          | `glass.frag.wgsl`        | 0                  |                                      |
-| `decal.frag`          | `decal.frag.wgsl`        | 2                  | `texture(atlas,uv)` → `textureSample(atlasTex, atlasSamp, vUV)` (implicit LOD ok in fragment) |
+| `decal.frag`          | `decal.frag.wgsl`        | 2,3               | `texture(atlas,uv)` → `textureSample(atlasTex, atlasSamp, vUV)` (implicit LOD ok in fragment) |
 
 Conversion rules used: entry-point IO structs instead of global
 `@location` vars; `mat3(m4)` ctor exists in WGSL; `frame.camPos.xyz` →
@@ -264,9 +265,14 @@ composited between iterations. (Verified via Context7: `EM_ASYNC_JS` +
   requested as a hint and ignored where unsupported. If toBlob comes back
   empty on a target browser, the fallback would be double-rendering capture
   frames into an owned COPY_SRC texture — not implemented.
-- Bind-group entries use the nested `resource: {...}` form (current spec);
-  engines that only accept the legacy flat form would need a one-line change
-  in `m8b_gpuSetAtlas`. Surfaced at first smoke test if wrong.
+- RESOLVED at first smoke test (Chrome 157, emscripten 7.0.1): the combined
+  texture+sampler layout entry is rejected — gpuweb#5313 (merged Oct 2025)
+  made GPUBindGroupLayoutEntry members exactly one-of, so the atlas now uses
+  binding 2 (texture) + binding 3 (sampler). Bind-group `resource` values are
+  passed as the objects themselves (GPUTextureView / GPUSampler); there is no
+  nested `{textureView, sampler}` dictionary form. Also fixed: WGSL has no
+  mat3x3(mat4x4) constructor (GLSL-only) — common.vert.wgsl builds the
+  upper-left 3x3 by column.
 
 ## Status checklist
 
@@ -279,5 +285,18 @@ composited between iterations. (Verified via Context7: `EM_ASYNC_JS` +
 - [x] main.cpp #ifdef edits (cbcce45, 8d9e819)
 - [x] CMake Emscripten branch + web assets (font, shell) (e3e7e13) — untested
       until emsdk lands; flag semantics verified against emscripten docs/tests
-- [ ] build-web smoke test in browser (needs user's emsdk)
+- [x] build-web links (emscripten 7.0.1, Chrome-era flags; needed
+      `-sALLOW_MEMORY_GROWTH` for the scene build and `-sMINIFY_HTML=0`
+      because Debian's emscripten lacks html-minifier-terser)
+- [x] headless wiring smoke test (Chrome 157, 2026-12-05): WebGPU adapter/
+      device/canvas init OK, all 6 pipelines validate against real Chrome
+      (this caught the gpuweb#5313 bind-split and the WGSL mat3x3 gap),
+      7 meshes + atlas uploaded, bind group live, ~3.3k draws submitted over
+      7 s with zero validation errors/exceptions, app loop running
+- [ ] on-screen pixels in a real browser: NOT verifiable in this container —
+      headless Chrome 157 tears down the WebGPU instance after submit (a
+      minimal correct red-clear page also shows nothing: mapAsync fails with
+      "external Instance reference no longer exists", screencast/screenshot
+      show an empty canvas under every flag combo tried). User browser is
+      the remaining gate for orientation/aspect/capture.
 - [x] README web-build section

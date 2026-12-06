@@ -42,8 +42,10 @@ fn main(input: VertexInput) -> VertexOutput {
     let w = push.model * vec4<f32>(input.inPos, 1.0);
     out.clipPos = frame.viewProj * w;
     out.vWorld = w.xyz;
-    // GLSL: normalize(mat3(push.model) * inNrm); mat3x3(m4) takes the upper-left.
-    out.vNrm = normalize(mat3x3<f32>(push.model) * input.inNrm);
+    // GLSL: normalize(mat3(push.model) * inNrm). WGSL has NO mat3x3(mat4x4)
+    // constructor, so take the upper-left 3x3 explicitly by column.
+    out.vNrm = normalize(mat3x3<f32>(push.model[0].xyz, push.model[1].xyz,
+                                     push.model[2].xyz) * input.inNrm);
     out.vUV = input.inUV;
     out.vTint = push.tint;
     out.vParams = push.params;

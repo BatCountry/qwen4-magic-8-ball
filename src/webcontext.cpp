@@ -55,13 +55,17 @@ EM_ASYNC_JS(double, m8b_gpuInit, (), {
     // Explicit bind layout shared by ALL pipelines (docs/wasm-port.md table):
     //  0: Frame UBO (128 B)   vertex|fragment
     //  1: push-constant ring  vertex, dynamic offsets (256 B slots, 96 B used)
-    //  2: atlas texture+sampler fragment
+    //  2: atlas texture       fragment
+    //  3: atlas sampler       fragment
+    // NOTE: texture and sampler CANNOT share one entry anymore — gpuweb#5313
+    // (merged Oct 2025) made the members of GPUBindGroupLayoutEntry exactly
+    // one-of; Chrome rejects combined texture+sampler entries.
     const bindLayout = device.createBindGroupLayout({ entries: [
         { binding: 0, visibility: VERT | FRAG, buffer: { type: 'uniform' } },
         { binding: 1, visibility: VERT, buffer: { type: 'uniform', hasDynamicOffset: true, minBindingSize: 96 } },
         { binding: 2, visibility: FRAG,
-          texture: { sampleType: 'float', viewDimension: '2d', multisampled: false },
-          sampler: { type: 'filtering' } },
+          texture: { sampleType: 'float', viewDimension: '2d', multisampled: false } },
+        { binding: 3, visibility: FRAG, sampler: { type: 'filtering' } },
     ]});
     const pipelineLayout = device.createPipelineLayout({ bindGroupLayouts: [bindLayout] });
 
@@ -228,7 +232,10 @@ EM_JS(void, m8b_gpuSetAtlas, (double texId), {
         entries: [
             { binding: 0, resource: { buffer: s.frameUBO } },
             { binding: 1, resource: { buffer: s.pushRing } },
-            { binding: 2, resource: { textureView: tex.createView(), sampler: s.sampler } },
+            // Resources are passed directly (GPUTextureView / GPUSampler);
+            // there is no nested {textureView, sampler} dictionary form.
+            { binding: 2, resource: tex.createView() },
+            { binding: 3, resource: s.sampler },
         ],
     });
 });
@@ -305,8 +312,6 @@ EM_JS(void, m8b_gpuSubmit, (), {
 EM_ASYNC_JS(void, m8b_rafYield, (), {
     await new Promise((res) => requestAnimationFrame(res));
 });
-
-} // end of shim section (file scope; EM_JS names must not be namespaced away)
 
 // Public web-only entry point used by main.cpp's loop.
 void gfxWebYield() { m8b_rafYield(); }

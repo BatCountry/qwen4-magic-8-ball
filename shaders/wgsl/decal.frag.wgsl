@@ -1,9 +1,11 @@
 // WGSL port of shaders/decal.frag (GLSL). Keep in sync manually.
-// Binding 2 = atlas texture + sampler (combined image sampler in the Vulkan
-// path); GLSL texture() with implicit LOD becomes textureSample, which does
-// the same derivative-based mip selection in fragment shaders.
+// Bindings 2/3 = atlas texture + sampler (the Vulkan path bound one combined
+// image sampler; gpuweb#5313 forbids combining them in a layout entry, so
+// they are separate bindings here). GLSL texture() with implicit LOD becomes
+// textureSample, which does the same derivative-based mip selection in
+// fragment shaders.
 @group(0) @binding(2) var atlasTex: texture_2d<f32>;
-@group(0) @binding(2) var atlasSamp: sampler;
+@group(0) @binding(3) var atlasSamp: sampler;
 
 struct FragmentInput {
     @location(2) vUV: vec2<f32>,
