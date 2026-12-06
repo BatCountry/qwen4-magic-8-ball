@@ -272,11 +272,12 @@ composited between iterations. (Verified via Context7: `EM_ASYNC_JS` +
 
 - [x] branch `wasm` created
 - [x] source + shader survey (this doc's tables derive from it)
-- [ ] docs/wasm-port.md committed
-- [ ] shaders/wgsl/*.wgsl (7 files)
-- [ ] src/types.h + vkcontext.{h,cpp} alias refactor; native rebuild green
-- [ ] src/webcontext.{h,cpp}
-- [ ] main.cpp #ifdef edits
-- [ ] CMake Emscripten branch + web assets (font, shell)
+- [x] docs/wasm-port.md committed (084eb7d)
+- [x] shaders/wgsl/*.wgsl (7 files) (3a41d68)
+- [x] src/types.h + vkcontext.{h,cpp} alias refactor; native rebuild green (cbcce45)
+- [x] src/webcontext.{h,cpp} (8d9e819)
+- [x] main.cpp #ifdef edits (cbcce45, 8d9e819)
+- [x] CMake Emscripten branch + web assets (font, shell) (e3e7e13) — untested
+      until emsdk lands; flag semantics verified against emscripten docs/tests
 - [ ] build-web smoke test in browser (needs user's emsdk)
-- [ ] README web-build section
+- [x] README web-build section
